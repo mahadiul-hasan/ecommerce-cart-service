@@ -47,13 +47,20 @@ function cloneCart(cart: Cart): Cart {
 export class InMemoryCartStore implements CartStore {
   private readonly carts = new Map<string, Cart>();
 
+  /**
+   * In non-Postgres modes there is no outbox table, so domain events are
+   * handed to this callback for direct publishing (see events/publisher).
+   */
+  constructor(private readonly onEvent?: (event: DomainEvent) => void) {}
+
   async getByOwner(owner: CartOwner): Promise<Cart | null> {
     const cart = this.carts.get(ownerKey(owner));
     return cart ? cloneCart(cart) : null;
   }
 
-  async save(cart: Cart): Promise<void> {
+  async save(cart: Cart, event?: DomainEvent): Promise<void> {
     this.carts.set(ownerKey(cart.owner), cloneCart(cart));
+    if (event) this.onEvent?.(event);
   }
 
   async deleteByOwner(owner: CartOwner): Promise<void> {

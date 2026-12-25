@@ -1,0 +1,97 @@
+// Cart service contract — platform.v1 (Phase 2)
+// Contract-first: services generate code from this file in their own repo.
+// Breaking changes require a new package version (platform.v2).
+syntax = "proto3";
+
+package platform.v1;
+
+import "common.proto";
+
+option go_package = "example.com/platform/contracts/gen/go/platformv1;platformv1";
+
+// Shopping cart for guests and signed-in customers.
+//
+// A client sends ONLY product_id, variant_id and quantity — never a price.
+// This contract deliberately has no price/total fields at all: the gateway
+// joins live server-side prices from the product service when displaying a
+// cart, and the order service re-reads prices again at checkout.
+// Guest carts are keyed by an opaque guest token (stored hashed at rest)
+// and expire after 30 days by default; on login the guest cart is merged
+// into the customer's cart.
+service CartService {
+  rpc GetCart(GetCartRequest) returns (Cart);
+  rpc AddItem(AddCartItemRequest) returns (Cart);
+  rpc UpdateItemQuantity(UpdateCartItemQuantityRequest) returns (Cart);
+  rpc RemoveItem(RemoveCartItemRequest) returns (Cart);
+  rpc ClearCart(ClearCartRequest) returns (Cart);
+  // Merge a guest cart into the customer's cart after login. Quantities for
+  // the same product/variant are summed (capped server-side); the guest
+  // cart is deleted afterwards. Idempotent: merging an already-merged or
+  // unknown guest token returns the customer cart unchanged.
+  rpc MergeGuestCart(MergeGuestCartRequest) returns (Cart);
+}
+
+// Who owns a cart: exactly one of the two must be set.
+message CartOwner {
+  oneof owner {
+    string user_id = 1;     // signed-in customer
+    string guest_token = 2; // opaque token issued to a guest browser
+  }
+}
+
+message CartItem {
+  string item_id = 1;
+  string product_id = 2;
+  string variant_id = 3; // empty for a product without variants
+  // Resolved server-side from the product; clients never send this.
+  string store_id = 4;
+  int32 quantity = 5;
+  int64 added_at = 6;   // unix seconds
+  int64 updated_at = 7; // unix seconds
+}
+
+// Items grouped by store, mirroring how checkout splits into one order
+// per store.
+message CartStoreGroup {
+  string store_id = 1;
+  repeated CartItem items = 2;
+}
+
+message Cart {
+  string cart_id = 1;
+  string user_id = 2; // empty for a guest cart
+  bool is_guest = 3;
+  repeated CartStoreGroup groups = 4;
+  int32 item_count = 5; // total quantity across all items
+  int64 expires_at = 6; // unix seconds; guest carts expire, customer carts
+                        // may carry a far-future/no expiry (0 = none)
+  int64 created_at = 7;
+  int64 updated_at = 8;
+}
+
+message GetCartRequest { CartOwner owner = 1; }
+
+message AddCartItemRequest {
+  CartOwner owner = 1;
+  string product_id = 2;
+  string variant_id = 3; // empty for a product without variants
+  int32 quantity = 4;    // must be >= 1; server caps per-item quantity
+}
+
+message UpdateCartItemQuantityRequest {
+  CartOwner owner = 1;
+  string item_id = 2;
+  int32 quantity = 3; // 0 removes the item
+}
+
+message RemoveCartItemRequest {
+  CartOwner owner = 1;
+  string item_id = 2;
+}
+
+message ClearCartRequest { CartOwner owner = 1; }
+
+message MergeGuestCartRequest {
+  string user_id = 1;     // customer who just signed in
+  string guest_token = 2; // guest cart to merge in, then delete
+}

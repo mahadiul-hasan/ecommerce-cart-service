@@ -1,0 +1,54 @@
+// Common types contract — platform.v1
+// Contract-first: services generate code from this file in their own repo.
+// Breaking changes require a new package version (platform.v2).
+syntax = "proto3";
+
+package platform.v1;
+
+option go_package = "example.com/platform/contracts/gen/go/platformv1;platformv1";
+
+// User roles. Fine-grained authorization uses permission names in the form
+// "resource:action" (see libs/contracts), carried in the JWT claims.
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_CUSTOMER = 1;
+  ROLE_SELLER = 2;
+  ROLE_STORE_STAFF = 3;
+  ROLE_ADMIN = 4;
+  ROLE_SUPER_ADMIN = 5;
+}
+
+// Money is always integer minor units (e.g. poisha/cents) plus an ISO 4217
+// currency code. Prices are read and computed server-side only; a client
+// never supplies amounts for checkout.
+message Money {
+  int64 amount_minor = 1;
+  string currency = 2; // e.g. "BDT", "USD"
+}
+
+message PaginationRequest {
+  int32 page = 1;      // 1-based
+  int32 page_size = 2; // server caps this (default 10, max 100)
+}
+
+message PaginationResponse {
+  int32 page = 1;
+  int32 page_size = 2;
+  int64 total_items = 3;
+  int32 total_pages = 4;
+}
+
+enum SortOrder {
+  SORT_ORDER_UNSPECIFIED = 0;
+  SORT_ORDER_ASC = 1;
+  SORT_ORDER_DESC = 2;
+}
+
+// Structured error detail attached to gRPC status errors.
+message ErrorDetail {
+  string code = 1;    // machine-readable, e.g. "VALIDATION_ERROR"
+  string message = 2; // human-readable, English
+  map<string, string> fields = 3; // per-field validation messages
+}
+
+message Empty {}

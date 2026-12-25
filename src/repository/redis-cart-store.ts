@@ -1,6 +1,7 @@
 import { Redis } from "ioredis";
 import { ownerKey, type Cart, type CartOwner } from "../domain/cart.js";
 import type { CartStore } from "./cart-store.js";
+import type { DomainEvent } from "../events/outbox.js";
 
 // Redis-backed cart store (REDIS_URL set). One key per cart:
 //   cart:guest:<guestToken>  /  cart:customer:<customerId>
@@ -42,7 +43,11 @@ function deserialize(raw: string): Cart {
 export class RedisCartStore implements CartStore {
   private readonly redis: Redis;
 
-  constructor(redisUrl: string) {
+  constructor(
+    redisUrl: string,
+    /** Direct event publishing hook (no outbox table in Redis mode). */
+    private readonly onEvent?: (event: DomainEvent) => void,
+  ) {
     // lazyConnect: constructing the store never blocks boot; the first
     // command (or /readyz ping) establishes the connection.
     this.redis = new Redis(redisUrl, { lazyConnect: true, maxRetriesPerRequest: 3 });
@@ -64,13 +69,14 @@ export class RedisCartStore implements CartStore {
     return cart;
   }
 
-  async save(cart: Cart): Promise<void> {
+  async save(cart: Cart, event?: DomainEvent): Promise<void> {
     const ttlMs = cart.expiresAt.getTime() - Date.now();
     if (ttlMs <= 0) {
       await this.redis.del(this.key(cart.owner));
       return;
     }
     await this.redis.set(this.key(cart.owner), serialize(cart), "PX", ttlMs);
+    if (event) this.onEvent?.(event);
   }
 
   async deleteByOwner(owner: CartOwner): Promise<void> {

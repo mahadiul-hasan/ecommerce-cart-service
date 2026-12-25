@@ -40,9 +40,27 @@ npm test               # unit tests (node:test via tsx)
 npm run typecheck
 ```
 
-Ports: health `8086` (`HEALTH_PORT`), gRPC `50056` (`GRPC_PORT`, planned —
-contracts land in the master repo; the HTTP server serves only
-`/health`, `/healthz`, `/readyz`).
+Ports: health `8086` (`HEALTH_PORT`), gRPC `50056` (`GRPC_PORT`,
+`platform.v1.CartService` from `contracts/cart.proto`, vendored from
+master — see `contracts/README.md`). The HTTP server serves only
+`/health`, `/healthz`, `/readyz`.
+
+## gRPC + events
+- Caller identity via metadata: `x-user-id`, `x-permissions`
+  (comma-separated), `x-store-ids`, `x-roles`. Customer carts require
+  `x-user-id` to match the owner; guest carts are bound to the guest
+  token. When a permission set is sent it must contain `cart:read` /
+  `cart:update`|`cart:write` / `cart:merge` as applicable.
+- `AddItem` carries no store/price (by contract): the gateway resolves
+  the product's store server-side and sends it as `x-store-id` metadata
+  (a product-service lookup hook, `resolveStoreId`, can replace this).
+- Events: `cart.merged` to RabbitMQ topic exchange `platform.events`
+  (routing key = event type, persistent, envelope
+  `{eventId,eventType,occurredAt,version,producer,payload}`). Postgres
+  mode publishes via the transactional outbox relay (`OUTBOX_POLL_MS`,
+  default 2000); Redis/in-memory modes publish directly. With
+  `RABBITMQ_URL` unset, events are logged and dropped and the service
+  still boots.
 
 ## Rules
 - Parameterized SQL only (`$1` placeholders).

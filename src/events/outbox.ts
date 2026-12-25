@@ -35,9 +35,9 @@ export async function publishEvent(
 export async function fetchUnpublished(
   pool: pg.Pool,
   limit = 100,
-): Promise<Array<{ id: string; eventType: string; aggregateId: string; payload: unknown }>> {
+): Promise<Array<{ id: string; eventType: string; aggregateId: string; payload: unknown; occurredAt: Date }>> {
   const { rows } = await pool.query(
-    `SELECT id, event_type, aggregate_id, payload
+    `SELECT id, event_type, aggregate_id, payload, occurred_at
        FROM outbox_events
       WHERE published_at IS NULL
       ORDER BY occurred_at ASC
@@ -49,6 +49,7 @@ export async function fetchUnpublished(
     eventType: r.event_type as string,
     aggregateId: r.aggregate_id as string,
     payload: r.payload,
+    occurredAt: r.occurred_at as Date,
   }));
 }
 

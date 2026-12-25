@@ -5,24 +5,43 @@ import { InMemoryCartStore, type CartStore } from "./repository/cart-store.js";
 import { PostgresCartRepository } from "./repository/postgres-cart-repository.js";
 import { RedisCartStore } from "./repository/redis-cart-store.js";
 import { CartService } from "./service/cart-service.js";
+import { createEventPublisher, OutboxRelay } from "./events/publisher.js";
+import type { DomainEvent } from "./events/outbox.js";
+import { startCartGrpcServer, type RunningGrpcServer } from "./grpc/server.js";
 
 // cart-service - Phase 2.
-// Transport plan: gRPC server (contracts from the master repo) for
-// service-to-service calls + events via the outbox. The HTTP server here
-// exists only for health/readiness probes; business traffic never arrives
-// over public HTTP (frontend talks GraphQL to the API Gateway only).
-// gRPC surface (planned): GetCart, AddItem, UpdateItemQuantity,
-// RemoveItem, ClearCart, MergeGuestCart.
+// Transport: gRPC server (platform.v1.CartService, contracts/cart.proto)
+// for service-to-service calls + domain events to RabbitMQ
+// (platform.events). The HTTP server here exists only for
+// health/readiness probes; business traffic never arrives over public
+// HTTP (frontend talks GraphQL to the API Gateway only).
 // Storage: DATABASE_URL -> Postgres, else REDIS_URL -> Redis, else
 // in-memory (standalone dev boot; see src/config.ts).
 const config = loadConfig("cart-service", 8086, 50056);
 
-const store: CartStore =
-  config.storageMode === "postgres"
-    ? new PostgresCartRepository(createPool(config.databaseUrl!))
-    : config.storageMode === "redis"
-      ? new RedisCartStore(config.redisUrl!)
-      : new InMemoryCartStore();
+const publisher = createEventPublisher({
+  producer: config.serviceName,
+  rabbitmqUrl: config.rabbitmqUrl,
+});
+// Postgres mode publishes via the transactional outbox + relay; Redis and
+// in-memory modes publish directly through the same publisher interface.
+const onEvent = (event: DomainEvent): void => {
+  void publisher.publishDomainEvent(event).catch((err: unknown) => {
+    console.error(`failed to publish ${event.type}`, err);
+  });
+};
+
+const pool = config.storageMode === "postgres" ? createPool(config.databaseUrl!) : null;
+const store: CartStore = pool
+  ? new PostgresCartRepository(pool)
+  : config.storageMode === "redis"
+    ? new RedisCartStore(config.redisUrl!, onEvent)
+    : new InMemoryCartStore(onEvent);
+
+const outboxRelay = pool
+  ? new OutboxRelay(pool, publisher, config.outboxPollMs)
+  : null;
+outboxRelay?.start();
 
 const cartService = new CartService(store, {
   maxQuantityPerItem: config.maxQuantityPerItem,
@@ -65,16 +84,29 @@ const server = createServer(async (req, res) => {
 server.listen(config.port, () => {
   console.log(
     `${config.serviceName} listening on :${config.port} (health: /healthz, ` +
-      `gRPC planned on :${config.grpcPort}, storage: ${config.storageMode})`,
+      `storage: ${config.storageMode}, events: ${config.rabbitmqUrl ? "rabbitmq" : "noop"})`,
   );
 });
 
-// TODO(phase-2): start the gRPC server here once the .proto contracts land
-// in the master repo, and start the outbox relay worker (see src/events).
+let grpcServer: RunningGrpcServer | null = null;
+startCartGrpcServer(cartService, config.grpcPort)
+  .then((running) => {
+    grpcServer = running;
+    console.log(`${config.serviceName} gRPC listening on 0.0.0.0:${running.port}`);
+  })
+  .catch((err: unknown) => {
+    console.error("failed to start gRPC server", err);
+    process.exit(1);
+  });
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => {
     clearInterval(pruneTimer);
-    server.close(() => void store.close().then(() => process.exit(0)));
+    outboxRelay?.stop();
+    void (async () => {
+      await grpcServer?.close().catch(() => undefined);
+      await publisher.close().catch(() => undefined);
+      server.close(() => void store.close().then(() => process.exit(0)));
+    })();
   });
 }

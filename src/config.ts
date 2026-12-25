@@ -14,6 +14,8 @@ export interface Config {
   port: number;
   grpcPort: number;
   databaseUrl: string | null;
+  rabbitmqUrl: string | null;
+  outboxPollMs: number;
   redisUrl: string | null;
   storageMode: StorageMode;
   cartTtlMs: number;
@@ -38,6 +40,8 @@ export function loadConfig(serviceName: string, defaultPort: number, defaultGrpc
     port: Number(process.env.HEALTH_PORT ?? process.env.PORT ?? defaultPort),
     grpcPort: Number(process.env.GRPC_PORT ?? defaultGrpcPort),
     databaseUrl,
+    rabbitmqUrl: process.env.RABBITMQ_URL || null,
+    outboxPollMs: Math.floor(positiveNumber("OUTBOX_POLL_MS", 2000)),
     redisUrl,
     storageMode: databaseUrl ? "postgres" : redisUrl ? "redis" : "memory",
     cartTtlMs: positiveNumber("CART_TTL_HOURS", 720) * 60 * 60 * 1000,
